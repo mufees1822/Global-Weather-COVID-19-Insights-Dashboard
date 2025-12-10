@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Global Weather & COVID-19 Insights Dashboard</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827; /* restored original card background */
+      --muted: #94a3b8;
+      --text: #e5e7eb;
+      --accent: #3b82f6;
+      --accent-2: #22c55e;
+      --danger: #ef4444;
+      --border: #1f2937;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 24px;
+      color: var(--text);
+
+      background-image: url("00fd245399108587fc5291fc07b374d9.jpg");
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { margin: 0; color: var(--muted); }
+
+    .app {
+      max-width: 980px;
+      margin: 0 auto;
+      display: grid;
+      gap: 16px;
+      width: 100%;
+      flex: 1;
+    }
+
+    /* Push title & subtitle down and center */
+    .app > div:first-child {
+      margin-top: 60px;   /* adjust to move title down */
+      text-align: center;
+    }
+
+    .toolbar {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 16px;
+      border-radius: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    label { font-weight: 500; }
+
+    select, button {
+      appearance: none;
+      font: inherit;
+      color: var(--text);
+      background: #0b1220;
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: transparent; }
+    button.primary:hover { filter: brightness(1.08); }
+    button.ghost { background: #0b1220; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    /* Restored original card style */
+    .card {
+      background: #2a334f;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      min-height: 110px;
+      color: var(--text);
+    }
+
+    .card h3 { margin: 0 0 6px; font-size: 15px; color: var(--muted); font-weight: 600; }
+    .card .num { font-size: 22px; font-weight: 700; }
+
+    .status { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; }
+
+    .error {
+      color: #fecaca;
+      background: #450a0a;
+      border: 1px solid #7f1d1d;
+      padding: 10px;
+      border-radius: 10px;
+    }
+
+    /* Footer centered at bottom */
+    .footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: auto;
+      padding: 10px 0;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- Title & Subtitle -->
+    <div>
+      <h1>Country COVID-19 & Weather Insights</h1>
+      <p>Select a country and fetch live data.</p>
+    </div>
+
+    <div class="toolbar">
+      <label for="country">Country</label>
+      <select id="country">
+        <option value="India">India</option>
+        <option value="USA">USA</option>
+        <option value="United Kingdom">United Kingdom</option>
+        <option value="Germany">Germany</option>
+        <option value="Sri Lanka">Sri Lanka</option>
+        <option value="Canada">Canada</option>
+        <option value="Australia">Australia</option>
+      </select>
+
+      <button id="fetch" class="primary">Get Data</button>
+      <button id="download" class="ghost" disabled>Download</button>
+      <button id="submit" class="ghost" style="display:none;">Submit </button>
+      <span id="status" class="status" aria-live="polite"></span>
+    </div>
+
+    <div class="cards" id="cards" aria-live="polite"></div>
+  </div>
+
+  <div class="footer">
+    Data sources: COVID-19 by disease.sh · Weather by Open-Meteo · Geocoding by Open-Meteo Geocoding API
+  </div>
+
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const statusEl = $('#status');
+
+    function setStatus(text, ok = true) {
+      statusEl.innerHTML = text
+        ? `<span class="dot" style="background:${ok ? 'var(--accent)' : 'var(--danger)'}"></span>${text}`
+        : '';
+    }
+
+    function toInt(n) { return typeof n === 'number' ? n : (Number(n) || 0); }
+
+    function download(filename, text) {
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    const capitals = {
+      'India': 'New Delhi',
+      'USA': 'Washington, D.C.',
+      'United Kingdom': 'London',
+      'Germany': 'Berlin',
+      'Sri Lanka': 'Colombo',
+      'Canada': 'Ottawa',
+      'Australia': 'Canberra'
+    };
+
+    const WMO = {
+      0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',
+      45: 'Fog', 48: 'Depositing rime fog',
+      51: 'Light drizzle', 53: 'Moderate drizzle', 55: 'Dense drizzle',
+      56: 'Light freezing drizzle', 57: 'Dense freezing drizzle',
+      61: 'Slight rain', 63: 'Moderate rain', 65: 'Heavy rain',
+      66: 'Light freezing rain', 67: 'Heavy freezing rain',
+      71: 'Slight snow', 73: 'Moderate snow', 75: 'Heavy snow',
+      77: 'Snow grains',
+      80: 'Rain showers (slight)', 81: 'Rain showers (moderate)', 82: 'Rain showers (violent)',
+      85: 'Snow showers (slight)', 86: 'Snow showers (heavy)',
+      95: 'Thunderstorm', 96: 'Thunderstorm w/ slight hail', 99: 'Thunderstorm w/ heavy hail'
+    };
+
+    async function getJSON(url, label = 'request') {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`${label} failed (${res.status})`);
+      return res.json();
+    }
+
+    async function getCovid(country) {
+      const url = `https://disease.sh/v3/covid-19/countries/${encodeURIComponent(country)}?strict=true`;
+      const data = await getJSON(url, 'COVID');
+      return {
+        cases: toInt(data.cases),
+        deaths: toInt(data.deaths),
+        recovered: toInt(data.recovered),
+        updated: data.updated ? new Date(data.updated).toISOString() : null,
+        source: url
+      };
+    }
+
+    async function geocodeCity(city) {
+      const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`;
+      const data = await getJSON(url, 'Geocoding');
+      if (!data.results || !data.results.length) throw new Error(`No coordinates found for ${city}`);
+      const r = data.results[0];
+      return { lat: r.latitude, lon: r.longitude, name: r.name, country_code: r.country_code };
+    }
+
+    async function getWeather(lat, lon) {
+      const params = new URLSearchParams({
+        latitude: lat,
+        longitude: lon,
+        current: [
+          'temperature_2m',
+          'apparent_temperature',
+          'relative_humidity_2m',
+          'wind_speed_10m',
+          'wind_direction_10m',
+          'weather_code',
+          'is_day'
+        ].join(','),
+        timezone: 'auto'
+      });
+      const url = `https://api.open-meteo.com/v1/forecast?${params}`;
+      const data = await getJSON(url, 'Weather');
+      const c = data.current || {};
+      const cw = data.current_weather || {};
+      const code = c.weather_code ?? cw.weathercode;
+      return {
+        description: WMO[code] || 'N/A',
+        temp: c.temperature_2m ?? cw.temperature,
+        humidity: c.relative_humidity_2m,
+        wind_speed: c.wind_speed_10m ?? cw.windspeed,
+        wind_dir: c.wind_direction_10m ?? cw.winddirection,
+        is_day: c.is_day ?? cw.is_day,
+        source: url
+      };
+    }
+
+    function renderCards(data, cityLabel) {
+      document.getElementById('cards').innerHTML = `
+        <div class="card"><h3>Country</h3><div class="num">${data.country}</div>
+          <div style="color:var(--muted); font-size: 12px;">City: ${cityLabel}</div>
+        </div>
+        <div class="card"><h3>COVID Cases</h3><div class="num">${data.covid.cases.toLocaleString()}</div></div>
+        <div class="card"><h3>COVID Deaths</h3><div class="num">${data.covid.deaths.toLocaleString()}</div></div>
+        <div class="card"><h3>COVID Recovered</h3><div class="num">${data.covid.recovered.toLocaleString()}</div></div>
+        <div class="card">
+          <h3>Weather</h3><div class="num">${data.weather.description}</div>
+          <div style="color:var(--muted); font-size: 12px;">
+            Temp: ${data.weather.temp ?? '—'}°C ·
+            Humidity: ${data.weather.humidity ?? '—'}% ·
+            Wind: ${data.weather.wind_speed ?? '—'} m/s
+          </div>
+        </div>
+      `;
+    }
+
+    async function run() {
+      const country = document.getElementById('country').value;
+      const city = capitals[country];
+
+      setStatus('Fetching data…');
+      document.getElementById('download').disabled = true;
+
+      try {
+        const [covid, geo] = await Promise.all([
+          getCovid(country).catch(e => ({ error: e.message })),
+          geocodeCity(city)
+        ]);
+
+        const weather = await getWeather(geo.lat, geo.lon).catch(e => ({ error: e.message }));
+
+        const aggregated = {
+          country,
+          city: { label: city, geocoded_name: geo.name, country_code: geo.country_code, lat: geo.lat, lon: geo.lon },
+          covid,
+          weather,
+          fetched_at: new Date().toISOString()
+        };
+
+        renderCards(aggregated, `${geo.name} (${geo.country_code})`);
+        setStatus('Done');
+
+        document.getElementById('download').disabled = false;
+        document.getElementById('submit').style.display = 'inline-block';
+
+        window.__aggregated = aggregated;
+
+      } catch (err) {
+        setStatus('Failed', false);
+        document.getElementById('cards').innerHTML =
+          `<div class="error"><strong>Error:</strong> ${err.message}</div>`;
+      }
+    }
+
+    document.getElementById('fetch').addEventListener('click', run);
+
+    document.getElementById('download').addEventListener('click', () => {
+      if (!window.__aggregated) return;
+      download(
+        `insights-${window.__aggregated.country.replace(/\s+/g, '-')}.json`,
+        JSON.stringify(window.__aggregated, null, 2)
+      );
+    });
+
+    document.getElementById('submit').addEventListener('click', async () => {
+      if (!window.__aggregated) {
+        alert("No data to submit!");
+        return;
+      }
+
+      try {
+        const response = await fetch("http://localhost:3000/submit", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer TEST_TOKEN",
+            "x-api-key": "MY_SECRET_KEY"
+          },
+          body: JSON.stringify(window.__aggregated)
+        });
+
+        if (response.ok) {
+          alert("✅ Data submitted successfully to backend!");
+        } else {
+          alert("❌ Submission failed: " + await response.text());
+        }
+
+      } catch (err) {
+        alert("⚠ Error: " + err.message);
+      }
+    });
+  </script>
+</body>
+</html>
